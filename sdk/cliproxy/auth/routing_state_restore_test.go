@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -100,5 +101,48 @@ func TestPreviewSoonestResetHonorsRequestedModelCooldown(t *testing.T) {
 	}
 	if !forModel[1].Available {
 		t.Fatalf("preview for cooled model = %+v, want m-b available", forModel[1])
+	}
+}
+
+func TestSessionCacheSnapshotRestoreKeepsAliasIdentity(t *testing.T) {
+	source := NewSessionCache(time.Hour)
+	defer source.Stop()
+	now := time.Now()
+	aliases := []string{"key-main", "key-alias", "key-affinity"}
+	binding := sessionBinding{
+		callerScope:          "scope-1",
+		sessionID:            "session-main",
+		aliasSessionIDs:      []string{"session-alias", "session-affinity"},
+		affinityOnlyAliases:  map[string]struct{}{"session-affinity": {}},
+		aliasKeySessionIDs:   map[string]string{"key-alias": "session-alias", "key-affinity": "session-affinity"},
+		primaryKeySessionIDs: map[string]string{"key-main": "session-main"},
+		provider:             "claude",
+		sequence:             7,
+	}
+	source.mu.Lock()
+	source.ensureInitializedLocked()
+	source.replaceAliasGroupsLocked("auth-a", now.Add(time.Hour), aliases, binding, true)
+	want := source.groups["key-main"]
+	source.mu.Unlock()
+
+	target := NewSessionCache(time.Hour)
+	defer target.Stop()
+	if restored := target.Restore(source.Snapshot(now), now); restored != 1 {
+		t.Fatalf("restored = %d, want 1", restored)
+	}
+	target.mu.RLock()
+	defer target.mu.RUnlock()
+	got, ok := target.groups["key-main"]
+	if !ok {
+		t.Fatal("restored group missing")
+	}
+	if !reflect.DeepEqual(got.binding, want.binding) || got.crossAccount != want.crossAccount {
+		t.Fatalf("restored binding = %+v (crossAccount=%v), want %+v (crossAccount=%v)", got.binding, got.crossAccount, want.binding, want.crossAccount)
+	}
+	if _, indexed := target.sessionGroups["session-alias"]["key-main"]; !indexed {
+		t.Fatal("verified alias session ID not indexed after restore")
+	}
+	if _, indexed := target.sessionGroups["session-affinity"]; indexed {
+		t.Fatal("affinity-only alias must not join the identity index")
 	}
 }
