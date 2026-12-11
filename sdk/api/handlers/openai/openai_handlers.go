@@ -65,6 +65,8 @@ func (h *OpenAIAPIHandler) Models() []map[string]any {
 func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	if _, ok := c.Request.URL.Query()["client_version"]; ok {
 		clientVersion := c.Query("client_version")
+		// Live Codex model discovery requests models for the newest client in use.
+		registry.ObserveCodexClientVersion(clientVersion)
 		catalog := h.codexClientModelsResponse(clientVersion)
 		h.ApplyDecisionsModelCapabilities(c, catalog, nil)
 		body, errMarshal := codexmodels.MarshalCompact(catalog)
