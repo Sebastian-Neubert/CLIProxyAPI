@@ -1,6 +1,8 @@
 package registry
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,10 +52,13 @@ func LookupCodexDiscoveredClientModel(slug string) (map[string]any, bool) {
 // ObserveCodexClientVersion records the client_version of a real Codex client
 // so discovery can request every model that client is able to use.
 func ObserveCodexClientVersion(version string) {
-	version = strings.TrimSpace(version)
-	if parseCodexVersion(version) == nil {
+	// Only plain major.minor.patch hints with small parts are kept, stored in
+	// canonical form, so one odd caller cannot pin an unusable process-wide value.
+	parts := parseCodexVersion(strings.TrimSpace(version))
+	if len(parts) != 3 || slices.Max(parts) > 9999 {
 		return
 	}
+	version = fmt.Sprintf("%d.%d.%d", parts[0], parts[1], parts[2])
 	codexDiscovered.mu.Lock()
 	defer codexDiscovered.mu.Unlock()
 	if compareCodexVersions(version, codexDiscovered.clientVersion) > 0 {

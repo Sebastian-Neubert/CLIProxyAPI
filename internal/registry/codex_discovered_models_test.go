@@ -124,6 +124,15 @@ func TestCodexDiscoveryClientVersionUsesNewestObservedClient(t *testing.T) {
 	if got := CodexDiscoveryClientVersion(); got != "0.180.2" {
 		t.Fatalf("version = %q, want 0.180.2", got)
 	}
+	ObserveCodexClientVersion("0.999999999.0")
+	ObserveCodexClientVersion("1.0.0.0.0.0")
+	if got := CodexDiscoveryClientVersion(); got != "0.180.2" {
+		t.Fatalf("oversized or non-triple versions changed the result to %q", got)
+	}
+	ObserveCodexClientVersion("0.0181.00")
+	if got := CodexDiscoveryClientVersion(); got != "0.181.0" {
+		t.Fatalf("version = %q, want canonical 0.181.0", got)
+	}
 }
 
 func TestCodexDiscoveredClientModelsLookup(t *testing.T) {
