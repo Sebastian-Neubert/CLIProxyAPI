@@ -123,8 +123,10 @@ func buildCodexClientModelsWithToolCapabilities(models []map[string]any, provide
 
 		metadataID := codexClientMetadataModelID(id)
 
-		if template, ok := templates[metadataID]; ok {
+		if template, ok := codexClientTemplate(templates, metadataID); ok {
 			entry := cloneCodexClientModelMap(template)
+			// Decisions support depends on the routes available to the caller.
+			delete(entry, "supports_decisions")
 			entry["slug"] = id
 			if inherited := stringSliceValue(entry["input_modalities"]); len(inherited) > 0 {
 				filtered := filterCodexInputModalities(inherited)
@@ -204,7 +206,7 @@ func applyCodexClientNonTemplatePriorities(result []map[string]any, templates ma
 	pending := make([]nonTemplateEntry, 0)
 	for index, entry := range result {
 		slug := stringModelValue(entry, "slug")
-		if _, ok := templates[codexClientMetadataModelID(slug)]; ok {
+		if _, ok := codexClientTemplate(templates, codexClientMetadataModelID(slug)); ok {
 			continue
 		}
 		displayName := stringModelValue(entry, "display_name")
@@ -230,6 +232,16 @@ func applyCodexClientNonTemplatePriorities(result []map[string]any, templates ma
 	for rank, entry := range pending {
 		result[entry.index]["priority"] = basePriority + 100*(rank+1)
 	}
+}
+
+// codexClientTemplate returns the catalog template for metadataID, falling back
+// to the entry discovered live from the Codex backend for models the catalog
+// does not know yet. The result is shared and must be cloned before use.
+func codexClientTemplate(templates map[string]map[string]any, metadataID string) (map[string]any, bool) {
+	if template, ok := templates[metadataID]; ok {
+		return template, true
+	}
+	return registry.LookupCodexDiscoveredClientModel(metadataID)
 }
 
 func loadCodexClientModelTemplates() (map[string]map[string]any, map[string]any, error) {

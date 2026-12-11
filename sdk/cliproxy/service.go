@@ -123,6 +123,8 @@ type Service struct {
 
 	// copilotCatalogs owns provider-local discovery; protected by cfgMu.
 	copilotCatalogs *copilotCatalogRefresher
+	// codexDiscovery holds models the ChatGPT Codex backend lists per login.
+	codexDiscovery codexModelDiscovery
 
 	// cooldownStateStore persists runtime cooldown state when enabled.
 	cooldownStateStore coreauth.CooldownStateStore
