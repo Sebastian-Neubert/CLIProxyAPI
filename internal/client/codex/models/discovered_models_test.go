@@ -1,6 +1,8 @@
 package models
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -62,5 +64,28 @@ func TestCodexClientModelsResponse_CatalogTemplateWinsOverDiscovered(t *testing.
 	}
 	if got := stringModelValue(models[0], "base_instructions"); got == "live instructions" {
 		t.Fatal("the catalog template must win over a discovered entry")
+	}
+}
+
+func TestCodexClientModelsResponse_DiscoveredTemplatesStayWithinOneMiB(t *testing.T) {
+	t.Cleanup(func() { registry.SetCodexDiscoveredClientModels(nil) })
+	available := []map[string]any{{"id": "gpt-5.5"}, {"id": "codex-auto-review"}}
+	var live []map[string]any
+	for index := 0; index < 8; index++ {
+		slug := fmt.Sprintf("gpt-99.%d-astra", index)
+		live = append(live, map[string]any{"slug": slug, "visibility": "list", "base_instructions": strings.Repeat("x", 200<<10)})
+		available = append(available, map[string]any{"id": slug})
+	}
+	registry.SetCodexDiscoveredClientModels(live)
+
+	body, errMarshal := MarshalCompact(BuildResponse(available, nil, false))
+	if errMarshal != nil {
+		t.Fatalf("marshal catalog: %v", errMarshal)
+	}
+	if len(body) >= 1<<20 {
+		t.Fatalf("catalog size = %d bytes, want < 1MiB", len(body))
+	}
+	if !strings.Contains(string(body), `"slug":"gpt-99.7-astra"`) {
+		t.Fatal("discovered models must stay in the catalog")
 	}
 }

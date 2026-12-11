@@ -115,6 +115,7 @@ func buildCodexClientModelsWithToolCapabilities(models []map[string]any, provide
 	}
 
 	result := make([]map[string]any, 0, len(models))
+	var discovered []map[string]any
 	for _, model := range models {
 		id := strings.TrimSpace(stringModelValue(model, "id"))
 		if id == "" {
@@ -125,6 +126,9 @@ func buildCodexClientModelsWithToolCapabilities(models []map[string]any, provide
 
 		if template, ok := codexClientTemplate(templates, metadataID); ok {
 			entry := cloneCodexClientModelMap(template)
+			if _, catalog := templates[metadataID]; !catalog {
+				discovered = append(discovered, entry)
+			}
 			// Decisions support depends on the routes available to the caller.
 			delete(entry, "supports_decisions")
 			entry["slug"] = id
@@ -171,6 +175,7 @@ func buildCodexClientModelsWithToolCapabilities(models []map[string]any, provide
 		result = append(result, entry)
 	}
 
+	fitCodexClientCatalogSize(result, discovered)
 	applyCodexClientNonTemplatePriorities(result, templates)
 
 	sort.SliceStable(result, func(i, j int) bool {
@@ -237,6 +242,26 @@ func applyCodexClientNonTemplatePriorities(result []map[string]any, templates ma
 // codexClientTemplate returns the catalog template for metadataID, falling back
 // to the entry discovered live from the Codex backend for models the catalog
 // does not know yet. The result is shared and must be cloned before use.
+// codexClientCatalogSizeBudget keeps the catalog below the 1MiB limit Codex
+// 0.156+ enforces on model_catalog_url, with headroom for the wrapper.
+const codexClientCatalogSizeBudget = 1<<20 - 32<<10
+
+// fitCodexClientCatalogSize keeps the full instructions of live discovered
+// templates only while the catalog fits; otherwise they get the compact prompt
+// used for other non-catalog models, so the client does not drop the catalog.
+func fitCodexClientCatalogSize(result, discovered []map[string]any) {
+	if len(discovered) == 0 {
+		return
+	}
+	body, errMarshal := MarshalCompact(map[string]any{"models": result})
+	if errMarshal == nil && len(body) < codexClientCatalogSizeBudget {
+		return
+	}
+	for _, entry := range discovered {
+		useCompactCodexClientInstructions(entry)
+	}
+}
+
 func codexClientTemplate(templates map[string]map[string]any, metadataID string) (map[string]any, bool) {
 	if template, ok := templates[metadataID]; ok {
 		return template, true
