@@ -24,6 +24,15 @@ const TraceIDMetadataKey = "trace_id"
 // DisallowFreeAuthMetadataKey instructs auth selection to skip known free-tier credentials.
 const DisallowFreeAuthMetadataKey = "disallow_free_auth"
 
+// RequireImageGenerationMetadataKey marks /v1/images/* requests so auth selection
+// enforces per-credential disable-image-generation eligibility.
+const RequireImageGenerationMetadataKey = "require_image_generation"
+
+// GlobalDisableImageGenerationAllMetadataKey indicates global disable-image-generation
+// is set to true (all), restricting /v1/images/* selection to credentials that explicitly
+// override disable-image-generation to an images-enabled mode.
+const GlobalDisableImageGenerationAllMetadataKey = "global_disable_image_generation_all"
+
 // AuthSelectionModelMetadataKey overrides the model used only for auth selection.
 const AuthSelectionModelMetadataKey = "auth_selection_model"
 
@@ -210,6 +219,7 @@ type WebSocketResponseEvent struct {
 	AuthID         string
 	AuthLabel      string
 	AuthType       string
+	AccountID      string
 	EventType      string
 	Payload        []byte
 	Metadata       map[string]any
@@ -390,6 +400,9 @@ type StreamChunk struct {
 	// Incomplete reports that the upstream stream ended in an incomplete terminal state
 	// (e.g., response.incomplete) even if protocol translation mapped it to a normal chunk.
 	Incomplete bool
+	// PairedTerminalError reports that this payload chunk is immediately followed
+	// by a paired terminal StreamChunk.Err on the same stream.
+	PairedTerminalError bool
 	// Err reports any terminal error encountered while producing chunks.
 	Err error
 }

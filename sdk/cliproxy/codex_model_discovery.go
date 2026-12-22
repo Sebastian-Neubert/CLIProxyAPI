@@ -260,19 +260,11 @@ func (s *Service) codexDiscoveredAdditions(auth *coreauth.Auth) []string {
 // codexPlanModels returns the catalog models for a ChatGPT login's plan.
 func codexPlanModels(auth *coreauth.Auth) []*ModelInfo {
 	planType := ""
-	if auth != nil && auth.Attributes != nil {
-		planType = strings.TrimSpace(auth.Attributes["plan_type"])
+	if auth != nil {
+		planType = auth.Attributes["plan_type"]
 	}
-	switch strings.ToLower(planType) {
-	case "plus":
-		return registry.GetCodexPlusModels()
-	case "team", "business", "go":
-		return registry.GetCodexTeamModels()
-	case "free":
-		return registry.GetCodexFreeModels()
-	default:
-		return registry.GetCodexProModels()
-	}
+	return coreauth.CodexModelsForPlan(planType,
+		registry.GetCodexProModels, registry.GetCodexPlusModels, registry.GetCodexTeamModels, registry.GetCodexFreeModels)
 }
 
 // codexDiscoveryBaseModel returns the newest catalog model of the same family
