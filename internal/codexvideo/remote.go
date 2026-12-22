@@ -75,6 +75,19 @@ var (
 	}
 )
 
+// Media is one frame or audio segment read from a video. Label is the tool's
+// own timestamp line for it, such as "Frame at 0.500000000 seconds.".
+type Media struct {
+	Kind  string
+	Label string
+	URL   string
+}
+
+const (
+	mediaFrame = "input_image"
+	mediaAudio = "input_audio"
+)
+
 // Remote uploads videos and views frames through the ChatGPT Codex backend.
 type Remote struct {
 	Client    *http.Client
@@ -150,9 +163,10 @@ func (r Remote) Upload(ctx context.Context, data []byte, model string) (string, 
 	return fileURIPrefix + createResp.FileID, nil
 }
 
-// View returns up to 12 frames of ref between start and end as image data URLs, in order.
+// View returns up to 12 frames of ref between start and end plus the audio of
+// that window as data URLs, in the order the tool reports them.
 // end <= 0 lets the server choose the window end; fps <= 0 uses the server default.
-func (r Remote) View(ctx context.Context, ref string, start, end, fps float64) ([]string, error) {
+func (r Remote) View(ctx context.Context, ref string, start, end, fps float64) ([]Media, error) {
 	if err := r.checkAuth(); err != nil {
 		return nil, err
 	}
@@ -186,7 +200,7 @@ func (r Remote) View(ctx context.Context, ref string, start, end, fps float64) (
 	if err := setAll(args, "resolution", viewResolution); err != nil {
 		return nil, err
 	}
-	if err := args.SetRaw("modalities", `["frames"]`); err != nil {
+	if err := args.SetRaw("modalities", `["frames","audio"]`); err != nil {
 		return nil, err
 	}
 
@@ -212,7 +226,7 @@ func (r Remote) View(ctx context.Context, ref string, start, end, fps float64) (
 	if err != nil {
 		return nil, err
 	}
-	return framesFromResult(result)
+	return mediaFromResult(result)
 }
 
 func (r Remote) checkAuth() error {
@@ -598,7 +612,7 @@ func isResponseFor(message []byte, id string) bool {
 	return strings.TrimSpace(parsed.Get("id").Raw) == id && (parsed.Get("result").Exists() || parsed.Get("error").Exists())
 }
 
-func framesFromResult(result []byte) ([]string, error) {
+func mediaFromResult(result []byte) ([]Media, error) {
 	var payload struct {
 		IsError bool `json:"isError"`
 		Content []struct {
@@ -611,34 +625,54 @@ func framesFromResult(result []byte) ([]string, error) {
 	if err := json.Unmarshal(result, &payload); err != nil {
 		return nil, fmt.Errorf("codexvideo: decode video_view result: %w", err)
 	}
-	var text string
-	frames := make([]string, 0, maxFrames)
+	var text, label string
+	var frames, audio int
+	media := make([]Media, 0, maxFrames+1)
 	for _, block := range payload.Content {
 		switch block.Type {
 		case "text":
 			if text == "" {
 				text = block.Text
+			} else {
+				label = truncate(block.Text)
 			}
 		case "image":
-			if len(frames) == maxFrames {
+			if frames == maxFrames {
+				label = ""
 				continue
 			}
-			if !validImageMIME(block.MimeType) {
+			if !validMIME(block.MimeType, "image/") {
 				return nil, fmt.Errorf("codexvideo: video_view returned unsupported image type %q", truncate(block.MimeType))
 			}
 			if _, err := base64.StdEncoding.ValidateString(block.Data); err != nil || block.Data == "" {
 				return nil, errors.New("codexvideo: video_view returned invalid base64 image data")
 			}
-			frames = append(frames, "data:"+block.MimeType+";base64,"+block.Data)
+			media = append(media, Media{Kind: mediaFrame, Label: label, URL: "data:" + block.MimeType + ";base64," + block.Data})
+			frames++
+			label = ""
+		case "audio":
+			if !validMIME(block.MimeType, "audio/") {
+				return nil, fmt.Errorf("codexvideo: video_view returned unsupported audio type %q", truncate(block.MimeType))
+			}
+			if _, err := base64.StdEncoding.ValidateString(block.Data); err != nil || block.Data == "" {
+				return nil, errors.New("codexvideo: video_view returned invalid base64 audio data")
+			}
+			media = append(media, Media{Kind: mediaAudio, Label: label, URL: "data:" + block.MimeType + ";base64," + block.Data})
+			audio++
+			label = ""
 		}
 	}
 	if payload.IsError {
 		return nil, fmt.Errorf("codexvideo: video_view failed: %s", truncate(text))
 	}
-	if len(frames) == 0 {
+	if frames == 0 {
 		return nil, fmt.Errorf("codexvideo: video_view returned no frames: %s", truncate(text))
 	}
-	return frames, nil
+	// Never let an audio track that the tool reports go missing silently.
+	if audio == 0 && ojson.Get(text, "audio_status").String() == "present" {
+		return nil, errors.New("codexvideo: video_view reported audio but returned none")
+	}
+	return media, nil
 }
 
 // videoFileName names WebM uploads by their EBML magic; video_view accepts MP4 and WebM.
@@ -649,8 +683,8 @@ func videoFileName(data []byte) string {
 	return "video.mp4"
 }
 
-func validImageMIME(mime string) bool {
-	subtype, ok := strings.CutPrefix(mime, "image/")
+func validMIME(mime, prefix string) bool {
+	subtype, ok := strings.CutPrefix(mime, prefix)
 	if !ok || subtype == "" || len(mime) > 100 {
 		return false
 	}

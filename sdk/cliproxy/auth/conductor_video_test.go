@@ -30,7 +30,7 @@ type videoTestExecutor struct {
 func (e *videoTestExecutor) Upload(context.Context, []byte, string) (string, error) {
 	return "video", nil
 }
-func (e *videoTestExecutor) View(context.Context, string, float64, float64, float64) ([]string, error) {
+func (e *videoTestExecutor) View(context.Context, string, float64, float64, float64) ([]codexvideo.Media, error) {
 	panic("unexpected read")
 }
 

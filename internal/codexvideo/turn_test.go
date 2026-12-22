@@ -15,6 +15,7 @@ const answerBody = `{"output":[{"type":"message","content":[{"type":"output_text
 
 type fakeViewer struct {
 	views, uploads int
+	media          []Media
 	err            error
 }
 
@@ -25,12 +26,15 @@ func (v *fakeViewer) Upload(_ context.Context, b []byte, _ string) (string, erro
 	}
 	return "sediment://file_example", nil
 }
-func (v *fakeViewer) View(_ context.Context, ref string, s, e, f float64) ([]string, error) {
+func (v *fakeViewer) View(_ context.Context, ref string, s, e, f float64) ([]Media, error) {
 	v.views++
 	if ref != "sediment://file_example" || s != 0 || e != 6 || f != 2 {
 		return nil, errors.New("bad arguments")
 	}
-	return []string{"data:image/jpeg;base64,YQ=="}, v.err
+	if v.media != nil {
+		return v.media, v.err
+	}
+	return []Media{{Kind: mediaFrame, URL: "data:image/jpeg;base64,YQ=="}}, v.err
 }
 
 func runVideoFixture(ctx context.Context, body []byte, v Viewer, infer func([]byte) ([]byte, error)) ([]byte, error) {
@@ -151,6 +155,45 @@ func TestVideoFailsClosed(t *testing.T) {
 		_, err := runVideoFixture(WithFile(t.Context(), "file-control", []byte("control")), []byte(requestBody), v, func([]byte) ([]byte, error) { return []byte(tc.body), nil })
 		if err == nil || strings.Contains(err.Error(), "private") || v.views != tc.views {
 			t.Fatalf("%v, reads=%d", err, v.views)
+		}
+	}
+}
+
+func TestVideoReadForwardsAudio(t *testing.T) {
+	viewer := &fakeViewer{media: []Media{
+		{Kind: mediaFrame, Label: "Frame at 0 seconds.", URL: "data:image/jpeg;base64,YQ=="},
+		{Kind: mediaAudio, Label: "Audio [0s, 6s]", URL: "data:audio/wav;base64,Yg=="},
+	}}
+	ctx := WithFile(t.Context(), "file-control", []byte("control"))
+	calls := 0
+	out, err := runVideoFixture(ctx, []byte(requestBody), viewer, func(body []byte) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return []byte(callBody), nil
+		}
+		parts := ojson.GetBytes(body, "input.3.content")
+		if parts.Get("#").Int() != 4 || parts.Get("0.text").String() != "Frame at 0 seconds." || parts.Get("1.image_url").String() != "data:image/jpeg;base64,YQ==" ||
+			parts.Get("2.text").String() != "Audio [0s, 6s]" || parts.Get("3.type").String() != "input_audio" || parts.Get("3.audio_url").String() != "data:audio/wav;base64,Yg==" {
+			t.Fatal(string(body))
+		}
+		return []byte(answerBody), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ojson.GetBytes(out, "output.0.modalities.1").String() != "audio" || strings.Contains(string(out), "base64") {
+		t.Fatal(string(out))
+	}
+}
+
+// Payload rules must not strip or swap the audio track either.
+func TestVideoRejectsChangedAudio(t *testing.T) {
+	audio := Media{Kind: mediaAudio, URL: "data:audio/wav;base64,Yg=="}
+	for _, content := range []string{`[]`, `[{"type":"input_audio","audio_url":"data:audio/wav;base64,Yw=="}]`} {
+		turn := &Turn{ref: "sediment://file_example", media: []Media{audio}}
+		doc := ojson.NewDocString(`{"model":"m","tools":[{"type":"function","name":"video_read"}],"input":[{"role":"user","content":` + content + `}]}`)
+		if err := turn.Prepare(t.Context(), doc); err == nil {
+			t.Errorf("content %s: error = nil", content)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -637,8 +638,8 @@ func TestViewStreamableHTTPWithSSE(t *testing.T) {
 		t.Fatalf("frames = %d, want %d", len(frames), maxFrames)
 	}
 	for i, frame := range frames {
-		if want := "data:image/jpeg;base64," + frameData(i); frame != want {
-			t.Fatalf("frame[%d] = %q, want %q", i, frame, want)
+		if want := "data:image/jpeg;base64," + frameData(i); frame.URL != want || frame.Kind != mediaFrame {
+			t.Fatalf("frame[%d] = %+v, want %q", i, frame, want)
 		}
 	}
 
@@ -675,7 +676,7 @@ func TestViewStreamableHTTPWithSSE(t *testing.T) {
 	if got := ojson.Get(call, "params.name").String(); got != "video_understanding.video_view" {
 		t.Fatalf("tool name = %q", got)
 	}
-	assertJSONEqual(t, "arguments", ojson.Get(call, "params.arguments").Raw, `{"source_ref":"sediment://file_abc","start":1.5,"end":9,"fps":2,"resolution":360,"modalities":["frames"]}`)
+	assertJSONEqual(t, "arguments", ojson.Get(call, "params.arguments").Raw, `{"source_ref":"sediment://file_abc","start":1.5,"end":9,"fps":2,"resolution":360,"modalities":["frames","audio"]}`)
 	if got := ojson.Get(call, "params._meta._codex_apps.resource_uri").String(); got != videoViewResourceURI {
 		t.Fatalf("resource_uri = %q", got)
 	}
@@ -703,7 +704,7 @@ func TestViewJSONResponseAndDefaults(t *testing.T) {
 		t.Fatalf("frames = %d, want 2", len(frames))
 	}
 	call := transport.all()[2].Body
-	assertJSONEqual(t, "arguments", ojson.Get(call, "params.arguments").Raw, `{"source_ref":"sediment://file_abc","start":0,"resolution":360,"modalities":["frames"]}`)
+	assertJSONEqual(t, "arguments", ojson.Get(call, "params.arguments").Raw, `{"source_ref":"sediment://file_abc","start":0,"resolution":360,"modalities":["frames","audio"]}`)
 }
 
 func TestViewErrors(t *testing.T) {
@@ -776,5 +777,39 @@ func TestViewRejectsInvalidArgumentsWithoutRequests(t *testing.T) {
 		if len(transport.all()) != 0 {
 			t.Fatalf("View(%q) sent requests", tc.ref)
 		}
+	}
+}
+
+func TestMediaFromResultKeepsAudioAndOrder(t *testing.T) {
+	const frame = `{"type":"image","mimeType":"image/png","data":"YQ=="}`
+	media, err := mediaFromResult([]byte(`{"content":[{"type":"text","text":"{\"audio_status\":\"present\"}"},{"type":"text","text":"Frame at 0 seconds."},` + frame +
+		`,{"type":"text","text":"Audio [0.000s, 3.000s]"},{"type":"audio","mimeType":"audio/wav","data":"Yg=="},{"type":"text","text":"Frame at 1 seconds."},` + frame + `]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Media{
+		{Kind: mediaFrame, Label: "Frame at 0 seconds.", URL: "data:image/png;base64,YQ=="},
+		{Kind: mediaAudio, Label: "Audio [0.000s, 3.000s]", URL: "data:audio/wav;base64,Yg=="},
+		{Kind: mediaFrame, Label: "Frame at 1 seconds.", URL: "data:image/png;base64,YQ=="},
+	}
+	if !slices.Equal(media, want) {
+		t.Fatalf("media = %+v, want %+v", media, want)
+	}
+}
+
+func TestMediaFromResultRejectsBadAudio(t *testing.T) {
+	const frame = `{"type":"image","mimeType":"image/png","data":"YQ=="}`
+	for name, content := range map[string]string{
+		"missing audio": `{"type":"text","text":"{\"audio_status\":\"present\"}"},` + frame,
+		"wrong type":    frame + `,{"type":"audio","mimeType":"text/html","data":"YQ=="}`,
+		"bad base64":    frame + `,{"type":"audio","mimeType":"audio/wav","data":"!"}`,
+		"audio only":    `{"type":"audio","mimeType":"audio/wav","data":"YQ=="}`,
+	} {
+		if _, err := mediaFromResult([]byte(`{"content":[` + content + `]}`)); err == nil {
+			t.Errorf("%s: error = nil", name)
+		}
+	}
+	if _, err := mediaFromResult([]byte(`{"content":[{"type":"text","text":"{\"audio_status\":\"absent\"}"},` + frame + `]}`)); err != nil {
+		t.Errorf("silent video: %v", err)
 	}
 }

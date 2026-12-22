@@ -82,7 +82,7 @@ func Reference(body []byte) (string, bool, error) {
 // file name or URL. One selected credential owns all rounds of a request.
 type Viewer interface {
 	Upload(context.Context, []byte, string) (string, error)
-	View(context.Context, string, float64, float64, float64) ([]string, error)
+	View(context.Context, string, float64, float64, float64) ([]Media, error)
 }
 
 type turnError struct{ reason string }
@@ -94,13 +94,16 @@ func (turnError) StatusCode() int       { return 422 }
 func (turnError) IsRequestScoped() bool { return true }
 func (turnError) IsRequestStop() bool   { return true }
 
-const reader = `[{"type":"function","name":"video_read","description":"Inspect the attached video in seconds [start,end), frames only. Start at 0. At most 12 frames per call, 4 calls total. Choose fps for the window. Shorter results may indicate the end.","strict":true,"parameters":{"type":"object","properties":{"start":{"type":"number"},"end":{"type":"number"},"fps":{"type":"number"}},"required":["start","end","fps"],"additionalProperties":false}}]`
+const reader = `[{"type":"function","name":"video_read","description":"Inspect the attached video in seconds [start,end). Returns timestamped frames and the audio of the whole window. Start at 0. At most 12 frames per call, 4 calls total. Choose fps for the window: a low fps covers a long window with its complete audio in one call. Shorter results may indicate the end.","strict":true,"parameters":{"type":"object","properties":{"start":{"type":"number"},"end":{"type":"number"},"fps":{"type":"number"}},"required":["start","end","fps"],"additionalProperties":false}}]`
 
-// Turn binds the upload and all frames to one sequence of inference requests.
+// mediaBudget bounds the encoded frames and audio of all reads in one request.
+const mediaBudget = 32 << 20
+
+// Turn binds the upload and all media to one sequence of inference requests.
 type Turn struct {
 	viewer Viewer
 	ref    string
-	frames []string
+	media  []Media
 }
 
 // Prepare checks the finalized business payload without restoring filtered fields.
@@ -111,20 +114,21 @@ func (t *Turn) Prepare(ctx context.Context, doc *ojson.Doc) error {
 		doc.Get("tools.0.type").String() != "function" || doc.Get("tools.0.name").String() != "video_read" {
 		return turnError{"video requires a model and the video_read function in the final payload"}
 	}
-	remaining := t.frames
+	remaining := t.media
 	for _, item := range doc.Get("input").Array() {
 		for _, part := range item.Get("content").Array() {
-			if part.Get("type").String() != "input_image" {
+			kind := part.Get("type").String()
+			if kind != mediaFrame && kind != mediaAudio {
 				continue
 			}
-			if item.Get("role").String() != "user" || len(remaining) == 0 || part.Get("image_url").String() != remaining[0] {
-				return turnError{"video frames changed in the final payload"}
+			if item.Get("role").String() != "user" || len(remaining) == 0 || kind != remaining[0].Kind || part.Get(urlField(kind)).String() != remaining[0].URL {
+				return turnError{"video media changed in the final payload"}
 			}
 			remaining = remaining[1:]
 		}
 	}
 	if len(remaining) != 0 {
-		return turnError{"video frames missing from the final payload"}
+		return turnError{"video media missing from the final payload"}
 	}
 	if t.ref == "" {
 		ref, err := t.viewer.Upload(ctx, File(ctx), model.String())
@@ -134,6 +138,13 @@ func (t *Turn) Prepare(ctx context.Context, doc *ojson.Doc) error {
 		t.ref = ref
 	}
 	return nil
+}
+
+func urlField(kind string) string {
+	if kind == mediaAudio {
+		return "audio_url"
+	}
+	return "image_url"
 }
 
 // Run uses normal Codex Responses inference for each turn. Never let a
@@ -248,11 +259,21 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 		if round == 4 || callID == "" || args.Get("start").Type != ojson.Number || args.Get("end").Type != ojson.Number || args.Get("fps").Type != ojson.Number || !(start >= 0 && start < end && end <= 36000 && fps >= 0.01 && fps <= 60 && math.Ceil((end-start)*fps) <= 12) {
 			return nil, turnError{"invalid video read or sample limit exceeded"}
 		}
-		images, errView := v.View(ctx, turn.ref, start, end, fps)
-		if errView != nil || len(images) == 0 || len(images) > 12 {
+		media, errView := v.View(ctx, turn.ref, start, end, fps)
+		frames := 0
+		for _, m := range media {
+			if m.Kind == mediaFrame {
+				frames++
+			}
+		}
+		if errView != nil || frames == 0 || frames > maxFrames {
 			return nil, videoFailure(ctx, errView)
 		}
-		reads = append(reads, map[string]any{"type": "video_read_call", "id": "vrc_" + callID, "call_id": callID, "status": "completed", "execution": "server", "start_seconds": start, "end_seconds": end, "modalities": []string{"frames"}, "frames": map[string]any{"fps": fps}})
+		modalities, sound := []string{"frames"}, "no audio"
+		if len(media) > frames {
+			modalities, sound = []string{"frames", "audio"}, "audio"
+		}
+		reads = append(reads, map[string]any{"type": "video_read_call", "id": "vrc_" + callID, "call_id": callID, "status": "completed", "execution": "server", "start_seconds": start, "end_seconds": end, "modalities": modalities, "frames": map[string]any{"fps": fps}})
 		// Replay the round in order like Codex CLI does with store=false:
 		// without upstream item ids, keeping reasoning only when it carries
 		// encrypted_content that the next round can use.
@@ -268,17 +289,20 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 				return nil, err
 			}
 		}
-		if err := doc.Set("input.-1", map[string]string{"type": "function_call_output", "call_id": callID, "output": fmt.Sprintf("%d frames follow in order for [%g, %g) seconds at %g fps. %d further reads available.", len(images), start, end, fps, 3-round)}); err != nil {
+		if err := doc.Set("input.-1", map[string]string{"type": "function_call_output", "call_id": callID, "output": fmt.Sprintf("%d frames and %s follow in order for [%g, %g) seconds at %g fps. %d further reads available.", frames, sound, start, end, fps, 3-round)}); err != nil {
 			return nil, err
 		}
-		parts := make([]map[string]string, 0, len(images))
-		for _, img := range images {
-			bytes += len(img)
-			if bytes > 16<<20 {
-				return nil, turnError{"video frame budget exceeded"}
+		parts := make([]map[string]string, 0, 2*len(media))
+		for _, m := range media {
+			bytes += len(m.URL)
+			if bytes > mediaBudget {
+				return nil, turnError{"video media budget exceeded"}
 			}
-			turn.frames = append(turn.frames, img)
-			parts = append(parts, map[string]string{"type": "input_image", "image_url": img})
+			turn.media = append(turn.media, m)
+			if m.Label != "" {
+				parts = append(parts, map[string]string{"type": "input_text", "text": m.Label})
+			}
+			parts = append(parts, map[string]string{"type": m.Kind, urlField(m.Kind): m.URL})
 		}
 		if err := doc.Set("input.-1", map[string]any{"role": "user", "content": parts}); err != nil {
 			return nil, err
