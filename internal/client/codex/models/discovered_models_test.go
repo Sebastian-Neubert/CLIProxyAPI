@@ -22,7 +22,7 @@ func TestCodexClientModelsResponse_UsesDiscoveredTemplateForUncatalogedModel(t *
 		"supported_reasoning_levels": []any{map[string]any{"effort": "medium"}, map[string]any{"effort": "persistent"}},
 	}})
 
-	resp := BuildResponse([]map[string]any{{"id": "gpt-5.5"}, {"id": slug}}, nil, false)
+	resp := BuildResponse([]map[string]any{{"id": "gpt-5.6-luna"}, {"id": slug}}, nil, false)
 	models, ok := resp["models"].([]map[string]any)
 	if !ok || len(models) != 2 {
 		t.Fatalf("models = %v", resp["models"])
