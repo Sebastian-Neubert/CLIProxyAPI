@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
@@ -61,6 +62,10 @@ func (h *Handler) ResetQuota(c *gin.Context) {
 		return
 	}
 	updated.EnsureIndex()
+	if c.GetBool(ConfigV8ContextKey) {
+		// The panel clears the cooldown after it used a saved reset.
+		h.authManager.InvalidateBankedResets(auth.ID, time.Now())
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":     "ok",

@@ -52,6 +52,19 @@ func quotaResetPayload(auth *coreauth.Auth, now time.Time) gin.H {
 	}
 }
 
+// bankedResetsPayload renders the saved manual resets the proxy last read. The
+// resets themselves stay in the upstream format.
+func bankedResetsPayload(snapshot *coreauth.BankedResetSnapshot, autoUse bool) gin.H {
+	if snapshot == nil {
+		return nil
+	}
+	return gin.H{
+		"observed_at": snapshot.ObservedAt.UTC(),
+		"auto_use":    autoUse,
+		"payload":     snapshot.Payload,
+	}
+}
+
 func tokenUsagePayload(authID string) any {
 	snapshot, ok := authusage.Default().Snapshot(authID)
 	if !ok {

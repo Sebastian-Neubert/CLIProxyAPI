@@ -105,6 +105,7 @@ func (s *Service) Run(ctx context.Context) error {
 		})
 		s.startRoutingState(ctx)
 		s.startResetTrigger(ctx)
+		s.startBankedResets(ctx)
 		interval := 15 * time.Minute
 		s.coreManager.StartAutoRefresh(ctx, interval)
 		log.Infof("core auth auto-refresh started (interval=%s)", interval)
@@ -406,6 +407,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		}
 
 		s.stopResetTrigger()
+		s.stopBankedResets()
 		// Drain usage first: pending records still add to the routing state.
 		usageDrained := s.stopAndDrainUsage(ctx)
 		s.stopRoutingState()

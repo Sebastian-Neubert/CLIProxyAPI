@@ -742,6 +742,11 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 			entry["tos_appeal_url_text"] = strings.TrimSpace(appealText)
 		}
 	}
+	if quota.v8 {
+		if resets := bankedResetsPayload(h.authManager.BankedResets(auth.ID), h.cfg.ExpiringResetsAutoUsed()); resets != nil {
+			entry["banked_resets"] = resets
+		}
+	}
 	// Declarative quota_probe is only executed by the v0 quota/fetch route.
 	if !quota.v8 && auth.Metadata != nil {
 		if probe, okProbe := auth.Metadata["quota_probe"]; okProbe && probe != nil {
