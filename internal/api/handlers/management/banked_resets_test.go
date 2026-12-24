@@ -56,13 +56,22 @@ func TestResetQuotaInvalidatesBankedResets(t *testing.T) {
 	manager.SetBankedResets("banked-reset", &coreauth.BankedResetSnapshot{ObservedAt: time.Now().Add(-time.Minute)})
 	auth, _ := manager.GetByID("banked-reset")
 	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: t.TempDir()}, manager)
-	rec := httptest.NewRecorder()
-	ginCtx, _ := gin.CreateTestContext(rec)
-	ginCtx.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v8/management/routing/cooldown/reset", strings.NewReader(`{"auth_index":"`+auth.EnsureIndex()+`"}`))
-	h.ResetQuota(ginCtx)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	reset := func(path string, v8 bool) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		ginCtx, _ := gin.CreateTestContext(rec)
+		ginCtx.Set(ConfigV8ContextKey, v8)
+		ginCtx.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, strings.NewReader(`{"auth_index":"`+auth.EnsureIndex()+`"}`))
+		h.ResetQuota(ginCtx)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, body %s", path, rec.Code, rec.Body.String())
+		}
 	}
+	reset("/v0/management/reset-quota", false)
+	if manager.BankedResets("banked-reset") == nil {
+		t.Fatal("the frozen v0 route drops the list")
+	}
+	reset("/v8/management/routing/cooldown/reset", true)
 	if manager.BankedResets("banked-reset") != nil {
 		t.Fatal("the list from before the reset is still shown")
 	}

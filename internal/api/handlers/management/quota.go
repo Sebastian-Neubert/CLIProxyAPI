@@ -62,8 +62,10 @@ func (h *Handler) ResetQuota(c *gin.Context) {
 		return
 	}
 	updated.EnsureIndex()
-	// The panel clears the cooldown after it used a saved reset.
-	h.authManager.InvalidateBankedResets(auth.ID, time.Now())
+	if c.GetBool(ConfigV8ContextKey) {
+		// The panel clears the cooldown after it used a saved reset.
+		h.authManager.InvalidateBankedResets(auth.ID, time.Now())
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":     "ok",

@@ -54,7 +54,10 @@ var errBankedResetAccountReplaced = errors.New("another account took the place o
 type bankedResetPlan struct {
 	account string
 
-	reading  bool
+	reading bool
+	// readAt is when the last read started, nextRead when a failed one may be
+	// repeated.
+	readAt   time.Time
 	nextRead time.Time
 
 	using bool
@@ -176,8 +179,12 @@ func (k *bankedResetKeeper) tick(ctx context.Context) {
 			k.plans[auth.ID] = plan
 		}
 		snapshot := k.manager.BankedResets(auth.ID)
-		if !plan.reading && !now.Before(plan.nextRead) && snapshot.NeedsRead(now, bankedResetReadInterval) {
+		// An invalidation asks for a new read, even while a failed one from
+		// before it holds back the next try.
+		allowed := !now.Before(plan.nextRead) || k.manager.BankedResetsInvalidatedAt(auth.ID).After(plan.readAt)
+		if !plan.reading && allowed && snapshot.NeedsRead(now, bankedResetReadInterval) {
 			plan.reading = true
+			plan.readAt = now
 			k.wg.Add(1)
 			go k.read(ctx, auth, plan)
 		}
@@ -309,6 +316,9 @@ func (k *bankedResetKeeper) refreshAfterUse(ctx context.Context, auth *coreauth.
 	observation, ok := coreauth.QuotaObservationFromUsage(auth.Provider, body, k.now())
 	if !ok {
 		return errors.New("usage response has no quota window")
+	}
+	if k.replaced(auth) {
+		return errBankedResetAccountReplaced
 	}
 	k.manager.RestoreQuotaObservation(auth.ID, observation)
 	return nil

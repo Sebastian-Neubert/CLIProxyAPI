@@ -358,6 +358,34 @@ func TestBankedResetsForgetAReplacedAccount(t *testing.T) {
 	}
 }
 
+func TestBankedResetsDoNotGiveTheUsageToAReplacement(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Second)
+	var h *bankedResetHarness
+	h = newBankedResetHarness(t, &config.Config{}, func(call bankedResetCall) (int, string, error) {
+		switch {
+		case call.target == codexUsageURL:
+			replacement := codexLogin("codex-a")
+			replacement.Metadata["account_id"] = "account-2"
+			if _, errUpdate := h.manager.Update(coreauth.WithSkipPersist(context.Background()), replacement); errUpdate != nil {
+				t.Errorf("Update: %v", errUpdate)
+			}
+			return http.StatusOK, codexUsageAfterReset, nil
+		case call.method == http.MethodPost:
+			return http.StatusOK, `{"code":"reset"}`, nil
+		default:
+			return http.StatusOK, codexCredits(start.Add(4 * time.Minute)), nil
+		}
+	}, codexLogin("codex-a"))
+	h.tickAt(start)
+	if calls := h.tickAt(start.Add(bankedResetInterval)); len(calls) != 3 || calls[2].target != codexUsageURL {
+		t.Fatalf("calls = %+v, want the use, the list and the usage", calls)
+	}
+	auth, _ := h.manager.GetByID("codex-a")
+	if len(auth.Quota.Signals) != 0 {
+		t.Fatalf("the new account got the usage of the old one: %v", auth.Quota.Signals)
+	}
+}
+
 func TestBankedResetsForgetAReplacedLoginWithoutIdentity(t *testing.T) {
 	ctx := coreauth.WithSkipPersist(context.Background())
 	for name, replace := range map[string]func(*coreauth.Manager, *coreauth.Auth) error{
@@ -491,12 +519,15 @@ func TestBankedResetsReadSchedule(t *testing.T) {
 	if got := reads(64 * time.Minute); got != 0 {
 		t.Fatalf("reads after a denied request = %d", got)
 	}
-	// A reset the user spent in the panel invalidates the list right away.
-	status, body = http.StatusOK, codexCredits()
+	// A reset the user spent in the panel invalidates the list right away, even
+	// though the last read was denied.
 	reads(65 * time.Minute)
-	h.manager.InvalidateBankedResets("codex-a", h.now)
+	h.manager.InvalidateBankedResets("codex-a", h.now.Add(time.Second))
 	if got := reads(65*time.Minute + 15*time.Second); got != 1 {
 		t.Fatalf("reads after an invalidation = %d", got)
+	}
+	if got := reads(65*time.Minute + 30*time.Second); got != 0 {
+		t.Fatalf("reads after the read for the invalidation was denied = %d", got)
 	}
 }
 

@@ -200,6 +200,17 @@ func (m *Manager) InvalidateBankedResets(authID string, at time.Time) {
 	m.bankedResets.byAuth[authID] = bankedResetEntry{invalidatedAt: at}
 }
 
+// BankedResetsInvalidatedAt returns when the resets of a credential were last
+// invalidated, or zero.
+func (m *Manager) BankedResetsInvalidatedAt(authID string) time.Time {
+	if m == nil {
+		return time.Time{}
+	}
+	m.bankedResets.mu.Lock()
+	defer m.bankedResets.mu.Unlock()
+	return m.bankedResets.byAuth[authID].invalidatedAt
+}
+
 // RetainBankedResets forgets every credential that keep rejects.
 func (m *Manager) RetainBankedResets(keep func(authID string) bool) {
 	if m == nil {
