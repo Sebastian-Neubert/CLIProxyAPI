@@ -286,6 +286,12 @@ routing:
   #   codex-model: "gpt-5.6-luna"      # default
   #   min-delay: "30s" # random delay after the reset, lower bound (default 30s)
   #   max-delay: "5m"  # upper bound (default 5m)
+  # Claude and Codex subscriptions can save up manual resets of their limits, and an unused
+  # reset expires. When true (default), the proxy uses a saved reset five minutes before it
+  # expires and tries again every minute until then if the upstream refuses, for example
+  # because nothing has been used yet. Disabled credentials, API keys, credentials with a
+  # custom base-url, and Home mode are skipped. The setting hot-reloads.
+  # auto-use-expiring-resets: true
 
   # When true, unprefixed model requests only use credentials without a prefix (except when prefix == model name).
   force-model-prefix: false

@@ -310,6 +310,9 @@ type Manager struct {
 	// apiKeyModelRouting atomically publishes per-auth aliases and configured capabilities.
 	apiKeyModelRouting atomic.Value
 
+	// bankedResets keeps the manual quota resets each subscription has saved up.
+	bankedResets bankedResetStore
+
 	// modelPoolOffsets tracks per-auth alias pool rotation state keyed by auth ID and pool key.
 	modelPoolOffsets map[string]map[string]int
 

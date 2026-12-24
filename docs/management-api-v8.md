@@ -341,6 +341,18 @@ For Codex entries, `GET /credentials` includes these non-secret summary fields:
 | `recovery_hint` | optional string | Operator guidance explaining instance-scoped OAuth recovery when `requires_sign_in` is true. |
 | `renewal_event` | optional object | Deduplicated structured event (`renewal_sign_in_required`) for terminal renewal failures. |
 
+For Claude and Codex subscription logins, `GET /credentials` also includes
+`banked_resets`, the manual limit resets the account has saved up. The proxy reads
+them from the upstream at startup, every 30 minutes, after one of them expired, and
+after `POST /routing/cooldown/reset`. The field is missing until the first read
+succeeded.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `banked_resets.observed_at` | RFC3339 string | When the proxy read the resets. |
+| `banked_resets.auto_use` | boolean | The proxy uses a reset five minutes before it expires (`routing.auto-use-expiring-resets`). |
+| `banked_resets.payload` | object | The upstream JSON. For Codex the `wham/rate-limit-reset-credits` response, for Claude the `cedar_ember` block of `api/oauth/usage`. |
+
 The v0 callback and credential-list contracts are unchanged. SIWC activation,
 unbinding, and standalone SIWC credential creation are not separate management
 operations in this release.

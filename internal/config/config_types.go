@@ -927,6 +927,15 @@ type RoutingConfig struct {
 	// ResetTrigger starts idle short (five-hour style) quota windows of Claude
 	// and Codex OAuth credentials with a cheap request shortly after they reset.
 	ResetTrigger ResetTriggerConfig `yaml:"reset-trigger,omitempty" json:"reset-trigger,omitempty"`
+
+	// AutoUseExpiringResets uses a saved manual reset of a Claude or Codex
+	// subscription five minutes before it expires. Default: true.
+	AutoUseExpiringResets *bool `yaml:"auto-use-expiring-resets,omitempty" json:"auto-use-expiring-resets,omitempty"`
+}
+
+// ExpiringResetsAutoUsed reports whether routing.auto-use-expiring-resets is on.
+func (c *Config) ExpiringResetsAutoUsed() bool {
+	return c == nil || c.Routing.AutoUseExpiringResets == nil || *c.Routing.AutoUseExpiringResets
 }
 
 // ResetTriggerConfig configures routing.reset-trigger.

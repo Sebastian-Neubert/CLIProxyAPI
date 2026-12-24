@@ -61,6 +61,9 @@ type Service struct {
 	// resetTrigger starts idle short quota windows with cheap requests.
 	resetTrigger *resetTrigger
 
+	// bankedResets reads saved manual resets and uses the expiring ones.
+	bankedResets *bankedResetKeeper
+
 	// tokenProvider handles loading token-based clients.
 	tokenProvider TokenClientProvider
 
